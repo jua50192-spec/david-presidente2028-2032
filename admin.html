@@ -24,6 +24,8 @@
   #msgPadron { flex-basis: 100%; }
   .pad { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: .78rem; font-weight: 700; }
   .pad.si { background: #e6f4ea; color: #145a2c; }
+  .ced-si { color: #0b3d91; font-weight: 700; }
+  .ced-no { color: #6b7280; }
   .pad.no { background: #fdecea; color: #b3261e; }
   .pad.conf { background: #fff1d6; color: #9a5b00; }
   .wa-conf { display: inline-block; margin-top: 4px; font-size: .8rem; font-weight: 700; color: #157a3c; text-decoration: none; white-space: nowrap; }
@@ -200,6 +202,8 @@
         <div class="cifra"><b id="cExterior">–</b><span>Desde el exterior</span></div>
         <button type="button" class="cifra alerta circ" id="cifraConf"><b id="cAconf">–</b><span>A CONFIRMAR</span></button>
         <button type="button" class="cifra circ" id="cifraRat"><b id="cRat">–</b><span>RATIFICADOS</span></button>
+        <button type="button" class="cifra circ" id="cifraCedSi" title="Dijeron que ya tienen la cédula nueva"><b id="cCedSi">–</b><span>Con cédula nueva</span></button>
+        <button type="button" class="cifra circ" id="cifraCedNo" title="Dijeron que todavía no tienen la cédula nueva"><b id="cCedNo">–</b><span>Sin cédula nueva</span></button>
       </div>
       <div class="cifras circs">
         <button type="button" class="cifra circ" data-circ="1"><b id="cC1">–</b><span>Circunscripción 1</span></button>
@@ -237,6 +241,12 @@
             <option value="no">No están en el padrón cargado</option>
             <option value="conf">A CONFIRMAR</option>
             <option value="rat">RATIFICADOS</option>
+          </select>
+          <select id="filtroCedula">
+            <option value="">Cédula nueva: todos</option>
+            <option value="si">Con cédula nueva</option>
+            <option value="no">Sin cédula nueva</option>
+            <option value="sin">Sin dato (inscritos antes de la pregunta)</option>
           </select>
           <select id="filtroEstado">
             <option value="">Todos los estados</option>
@@ -609,7 +619,7 @@
     $('filas').innerHTML = '<tr><td colspan="11" class="vacio">Cargando…</td></tr>';
     const [res, lista] = await Promise.all([
       sb.rpc('cad_resumen'),
-      sb.from('cad_inscripciones').select('id, nombre, cedula, telefono, sector, pais, cedula_valida, estado, creado, circ, recinto, colegio, en_padron, a_confirmar, estado_padron, municipio_vota').order('creado', { ascending: false }).limit(10000),
+      sb.from('cad_inscripciones').select('id, nombre, cedula, telefono, sector, pais, cedula_valida, estado, creado, circ, recinto, colegio, en_padron, a_confirmar, estado_padron, municipio_vota, cedula_nueva').order('creado', { ascending: false }).limit(10000),
       RECINTOS ? Promise.resolve(null) : sb.from('cad_recintos').select('codigo, nombre').then((x) => { if (!x.error) RECINTOS = Object.fromEntries((x.data || []).map((r) => [r.codigo, r.nombre])); }),
     ]);
     if (res.error || lista.error) {
@@ -627,6 +637,8 @@
     dibujarBarras($('porSemana'), semanas.slice(-8).map((x) => ['Semana del ' + fechaDia(x.semana), x.n]));
     dibujarBarras($('porRecinto'), (r.por_recinto || []).slice(0, 12).map((x) => [x.nombre + (x.circ ? ` (C${x.circ})` : ''), x.n]));
     $('cAconf').textContent = r.a_confirmar ?? 0;
+    $('cCedSi').textContent = r.cedula_nueva_si ?? 0;
+    $('cCedNo').textContent = r.cedula_nueva_no ?? 0;
     $('cRat').textContent = (r.por_letrero || []).filter((x) => x.letrero === 'RATIFICADO' || x.letrero === 'CONFIRMADO').reduce((t, x) => t + Number(x.n || 0), 0);
     const pc = Object.fromEntries((r.por_circ || []).map((x) => [x.circ == null ? 'sin' : String(x.circ), x.n]));
     ['1', '2', '3', 'sin'].forEach((k) => ($('cC' + k).textContent = pc[k] || 0));
@@ -646,12 +658,15 @@
   function filtrados() {
     const q = sinAcentos($('buscar').value.trim());
     const qd = digitos(q);
-    const est = $('filtroEstado').value, fc = $('filtroCirc').value, fp = $('filtroPadron').value;
+    const est = $('filtroEstado').value, fc = $('filtroCirc').value, fp = $('filtroPadron').value, fced = $('filtroCedula').value;
     return INSCRITOS.filter((p) => {
       if (est && p.estado !== est) return false;
       if (fc === 'sin' && p.circ != null) return false;
       if (fc === 'sin_fuera' && (p.circ != null || !p.municipio_vota || p.municipio_vota === 'Distrito Nacional')) return false;
       if (fc && !fc.startsWith('sin') && String(p.circ) !== fc) return false;
+      if (fced === 'si' && p.cedula_nueva !== true) return false;
+      if (fced === 'no' && p.cedula_nueva !== false) return false;
+      if (fced === 'sin' && p.cedula_nueva != null) return false;
       if (fp === 'si' && p.en_padron !== true) return false;
       if (fp === 'no' && p.en_padron !== false) return false;
       if (fp === 'conf' && p.a_confirmar !== true) return false;
@@ -671,7 +686,7 @@
         <tr data-id="${p.id}">
           <td>${esc(fechaCorta(p.creado))}</td>
           <td><b>${esc(p.nombre)}</b></td>
-          <td>${esc(p.cedula)}</td>
+          <td>${esc(p.cedula)}${p.cedula_nueva === true ? '<br><small class="ced-si">✔ Cédula nueva</small>' : p.cedula_nueva === false ? '<br><small class="ced-no">Sin cédula nueva</small>' : ''}</td>
           <td><a href="tel:${telLlamar(p.telefono)}">${esc(p.telefono)}</a><a class="wa" target="_blank" rel="noopener" href="https://wa.me/${telWhatsApp(p.telefono)}" title="Escribir por WhatsApp">WA</a></td>
           <td>${esc(p.sector)}${p.municipio_vota ? `<br><small title="Lo dijo la persona al inscribirse">Vota en: ${esc(p.municipio_vota)}</small>` : ''}</td>
           <td>${esc(p.pais || 'República Dominicana')}</td>
@@ -689,6 +704,15 @@
   $('filtroEstado').addEventListener('change', dibujarLista);
   $('filtroCirc').addEventListener('change', dibujarLista);
   $('filtroPadron').addEventListener('change', dibujarLista);
+  $('filtroCedula').addEventListener('change', dibujarLista);
+  $('cifraCedSi').addEventListener('click', () => {
+    $('filtroCedula').value = $('filtroCedula').value === 'si' ? '' : 'si';
+    dibujarLista(); $('filas').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  $('cifraCedNo').addEventListener('click', () => {
+    $('filtroCedula').value = $('filtroCedula').value === 'no' ? '' : 'no';
+    dibujarLista(); $('filas').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   $('cifraRat').addEventListener('click', () => {
     $('filtroPadron').value = $('filtroPadron').value === 'rat' ? '' : 'rat';
     dibujarLista(); $('filas').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -750,7 +774,7 @@
       if (!window.XLSX) await cargarScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
       const datos = filtrados().map((p) => ({
         'Fecha': new Date(p.creado).toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo' }),
-        'Nombre': p.nombre, 'Cédula': p.cedula, 'Teléfono': p.telefono, 'Sector / Ciudad': p.sector, 'País': p.pais || 'República Dominicana',
+        'Nombre': p.nombre, 'Cédula': p.cedula, 'Cédula nueva': p.cedula_nueva === true ? 'Sí' : p.cedula_nueva === false ? 'No' : '', 'Teléfono': p.telefono, 'Sector / Ciudad': p.sector, 'País': p.pais || 'República Dominicana',
         'Circunscripción': p.circ || '', 'Recinto': p.recinto ? nombreRecinto(p.recinto) : '', 'Cód. recinto': p.recinto || '', 'Colegio': p.colegio || '',
         'En el padrón': p.en_padron === true ? 'Sí' : p.en_padron === false ? 'No' : '',
         'Letrero en el padrón': p.estado_padron || '',
@@ -758,7 +782,7 @@
         'Estado': p.estado,
       }));
       const hoja = XLSX.utils.json_to_sheet(datos);
-      hoja['!cols'] = [{ wch: 20 }, { wch: 32 }, { wch: 16 }, { wch: 16 }, { wch: 24 }, { wch: 22 }, { wch: 8 }, { wch: 34 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 11 }, { wch: 14 }, { wch: 24 }, { wch: 12 }];
+      hoja['!cols'] = [{ wch: 20 }, { wch: 32 }, { wch: 16 }, { wch: 12 }, { wch: 16 }, { wch: 24 }, { wch: 22 }, { wch: 8 }, { wch: 34 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 11 }, { wch: 14 }, { wch: 24 }, { wch: 12 }];
       const libro = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(libro, hoja, 'Inscritos');
       XLSX.writeFile(libro, `inscritos-CAD-${hoyRD()}.xlsx`);
