@@ -199,7 +199,7 @@
         <div class="cifra"><b id="cTotal">–</b><span>Total inscritos</span></div>
         <div class="cifra"><b id="cHoy">–</b><span>Inscritos hoy</span></div>
         <div class="cifra"><b id="cSemana">–</b><span>Esta semana</span></div>
-        <div class="cifra"><b id="cExterior">–</b><span>Desde el exterior</span></div>
+        <button type="button" class="cifra circ" id="cifraExt" title="Ver los inscritos que viven fuera del país"><b id="cExterior">–</b><span>Desde el exterior</span></button>
         <button type="button" class="cifra alerta circ" id="cifraConf"><b id="cAconf">–</b><span>A CONFIRMAR</span></button>
         <button type="button" class="cifra circ" id="cifraRat"><b id="cRat">–</b><span>RATIFICADOS</span></button>
         <button type="button" class="cifra circ" id="cifraCedSi" title="Dijeron que ya tienen la cédula nueva"><b id="cCedSi">–</b><span>Con cédula nueva</span></button>
@@ -234,6 +234,7 @@
             <option value="3">Circ. 3</option>
             <option value="sin">No figuran en el padrón del D.N.</option>
             <option value="sin_fuera">Votan fuera del D.N. (según la persona)</option>
+            <option value="ext">Desde el exterior</option>
           </select>
           <select id="filtroPadron">
             <option value="">Padrón: todos</option>
@@ -256,6 +257,7 @@
             <option value="descartado">Descartado</option>
           </select>
           <button class="btn verde solo-admin" id="btnExcel" type="button">⬇ Descargar Excel</button>
+          <button class="btn solo-admin" id="btnPdf" type="button">📄 Descargar PDF</button>
           <button class="btn claro" id="btnRecargar" type="button">↻ Actualizar</button>
         </div>
         <div class="tabla-cont">
@@ -663,7 +665,8 @@
       if (est && p.estado !== est) return false;
       if (fc === 'sin' && p.circ != null) return false;
       if (fc === 'sin_fuera' && (p.circ != null || !p.municipio_vota || p.municipio_vota === 'Distrito Nacional')) return false;
-      if (fc && !fc.startsWith('sin') && String(p.circ) !== fc) return false;
+      if (fc === 'ext' && (p.pais || 'República Dominicana') === 'República Dominicana') return false;
+      if (fc && fc !== 'ext' && !fc.startsWith('sin') && String(p.circ) !== fc) return false;
       if (fced === 'si' && p.cedula_nueva !== true) return false;
       if (fced === 'no' && p.cedula_nueva !== false) return false;
       if (fced === 'sin' && p.cedula_nueva != null) return false;
@@ -705,6 +708,10 @@
   $('filtroCirc').addEventListener('change', dibujarLista);
   $('filtroPadron').addEventListener('change', dibujarLista);
   $('filtroCedula').addEventListener('change', dibujarLista);
+  $('cifraExt').addEventListener('click', () => {
+    $('filtroCirc').value = $('filtroCirc').value === 'ext' ? '' : 'ext';
+    dibujarLista(); $('filas').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   $('cifraCedSi').addEventListener('click', () => {
     $('filtroCedula').value = $('filtroCedula').value === 'si' ? '' : 'si';
     dibujarLista(); $('filas').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -790,6 +797,111 @@
       alert('No se pudo crear el Excel. Revisa el internet e intenta de nuevo.');
     }
     btn.disabled = false; btn.textContent = '⬇ Descargar Excel';
+  });
+
+  // Descargar PDF organizado (respeta los filtros puestos en la lista)
+  $('btnPdf').addEventListener('click', async () => {
+    if (SOLO_LECTURA) return;
+    const btn = $('btnPdf');
+    btn.disabled = true; btn.textContent = 'Preparando…';
+    try {
+      if (!window.jspdf) await cargarScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+      if (!window.jspdf.jsPDF.API.autoTable) await cargarScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+      const lista = filtrados();
+      const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
+      const AZUL = [11, 61, 145], ANCHO = doc.internal.pageSize.getWidth();
+      const RD = 'República Dominicana';
+      const esRD = (p) => (p.pais || RD) === RD;
+      const fecha = (p) => new Date(p.creado).toLocaleDateString('es-DO', { timeZone: 'America/Santo_Domingo', day: '2-digit', month: '2-digit', year: '2-digit' });
+      const cedNueva = (p) => p.cedula_nueva === true ? 'Sí' : p.cedula_nueva === false ? 'No' : '';
+      const letrero = (p) => p.en_padron === true ? (p.a_confirmar ? 'A CONFIRMAR' : (p.estado_padron || 'En el padrón')) : '';
+      const ahora = new Date().toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo', dateStyle: 'long', timeStyle: 'short' });
+      const cuenta = (f) => lista.filter(f).length;
+      const filtroTxt = [...document.querySelectorAll('#filtroCirc, #filtroPadron, #filtroCedula, #filtroEstado')]
+        .filter((x) => x.value).map((x) => x.options[x.selectedIndex].text);
+      if ($('buscar').value.trim()) filtroTxt.push('Búsqueda: "' + $('buscar').value.trim() + '"');
+
+      // ---- Página 1: resumen ----
+      doc.setFillColor(...AZUL); doc.rect(0, 0, ANCHO, 70, 'F');
+      doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(22);
+      doc.text('Inscritos — Yo con David', 40, 44);
+      doc.setFontSize(10); doc.setFont('helvetica', 'normal');
+      doc.text('Comando de Apoyo a David (CAD) · Distrito Nacional', 40, 60);
+      doc.text('Descargado: ' + ahora, ANCHO - 40, 44, { align: 'right' });
+      doc.setTextColor(40);
+      doc.setFontSize(11);
+      doc.text(filtroTxt.length ? 'Filtros aplicados: ' + filtroTxt.join(' · ') : 'Sin filtros: incluye a todos los inscritos.', 40, 95);
+
+      const ini = new Date(); const hoy0 = new Date(ini.toLocaleString('en-US', { timeZone: 'America/Santo_Domingo' })); hoy0.setHours(0, 0, 0, 0);
+      const resumen = [
+        ['Total en este PDF', lista.length],
+        ['Desde el exterior', cuenta((p) => !esRD(p))],
+        ['Circunscripción 1', cuenta((p) => p.circ == 1)],
+        ['Circunscripción 2', cuenta((p) => p.circ == 2)],
+        ['Circunscripción 3', cuenta((p) => p.circ == 3)],
+        ['Otras provincias (no figuran en el padrón del D.N.)', cuenta((p) => p.circ == null && esRD(p))],
+        ['RATIFICADOS (incluye confirmados)', cuenta((p) => p.estado_padron === 'RATIFICADO' || p.estado_padron === 'CONFIRMADO')],
+        ['A CONFIRMAR', cuenta((p) => p.a_confirmar === true)],
+        ['Con cédula nueva', cuenta((p) => p.cedula_nueva === true)],
+        ['Sin cédula nueva', cuenta((p) => p.cedula_nueva === false)],
+        ['Sin dato de cédula nueva', cuenta((p) => p.cedula_nueva == null)],
+      ];
+      doc.autoTable({ startY: 110, head: [['Resumen', 'Personas']], body: resumen, theme: 'grid', tableWidth: 360,
+        headStyles: { fillColor: AZUL }, columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } }, styles: { fontSize: 10 } });
+
+      const prov = {};
+      lista.filter((p) => p.circ == null && esRD(p)).forEach((p) => { const k = p.municipio_vota || 'Sin provincia indicada'; prov[k] = (prov[k] || 0) + 1; });
+      const provFilas = Object.entries(prov).sort((a, b) => b[1] - a[1]);
+      if (provFilas.length) {
+        doc.autoTable({ startY: 110, margin: { left: 430 }, head: [['Otras provincias (según la persona)', 'Personas']], body: provFilas, theme: 'grid', tableWidth: 320,
+          headStyles: { fillColor: AZUL }, columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } }, styles: { fontSize: 10 } });
+      }
+
+      // ---- Secciones ----
+      const porNombre = (a, b) => a.nombre.localeCompare(b.nombre, 'es');
+      const secciones = [];
+      [1, 2, 3].forEach((c) => {
+        const g = lista.filter((p) => p.circ == c).sort((a, b) =>
+          nombreRecinto(a.recinto).localeCompare(nombreRecinto(b.recinto), 'es') || String(a.colegio || '').localeCompare(String(b.colegio || '')) || porNombre(a, b));
+        if (g.length) secciones.push({ titulo: `Circunscripción ${c} — Distrito Nacional (${g.length})`, dn: true, g });
+      });
+      const otras = lista.filter((p) => p.circ == null && esRD(p)).sort((a, b) =>
+        (a.municipio_vota || 'zzz').localeCompare(b.municipio_vota || 'zzz', 'es') || porNombre(a, b));
+      if (otras.length) secciones.push({ titulo: `Votan en otras provincias / no figuran en el padrón del D.N. (${otras.length})`, g: otras, lugar: (p) => p.municipio_vota || '—', lugarTit: 'Provincia' });
+      const ext = lista.filter((p) => !esRD(p)).sort((a, b) => (a.pais || '').localeCompare(b.pais || '', 'es') || porNombre(a, b));
+      if (ext.length) secciones.push({ titulo: `Desde el exterior (${ext.length})`, g: ext, lugar: (p) => p.pais || '', lugarTit: 'País' });
+
+      secciones.forEach((sec) => {
+        doc.addPage();
+        doc.setFillColor(...AZUL); doc.rect(0, 0, ANCHO, 44, 'F');
+        doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(15);
+        doc.text(sec.titulo, 40, 29);
+        const head = sec.dn
+          ? [['#', 'Nombre', 'Cédula', 'Teléfono', 'Sector', 'Recinto', 'Colegio', 'Letrero', 'Céd. nueva', 'Fecha']]
+          : [['#', 'Nombre', 'Cédula', 'Teléfono', 'Sector', sec.lugarTit, 'Céd. nueva', 'Fecha']];
+        const body = sec.g.map((p, i) => sec.dn
+          ? [i + 1, p.nombre, p.cedula, p.telefono, p.sector, p.recinto ? nombreRecinto(p.recinto) : '', p.colegio || '', letrero(p), cedNueva(p), fecha(p)]
+          : [i + 1, p.nombre, p.cedula, p.telefono, p.sector, sec.lugar(p), cedNueva(p), fecha(p)]);
+        doc.autoTable({ startY: 58, head, body, theme: 'striped', margin: { top: 40, bottom: 40, left: 30, right: 30 },
+          headStyles: { fillColor: AZUL, fontSize: 9 }, styles: { fontSize: 8.5, cellPadding: 3, overflow: 'linebreak' },
+          columnStyles: sec.dn
+            ? { 0: { cellWidth: 24, halign: 'right' }, 1: { cellWidth: 130, fontStyle: 'bold' }, 2: { cellWidth: 74 }, 3: { cellWidth: 74 }, 4: { cellWidth: 76 }, 5: { cellWidth: 140 }, 6: { cellWidth: 42 }, 7: { cellWidth: 72 }, 8: { cellWidth: 46, halign: 'center' }, 9: { cellWidth: 50 } }
+            : { 0: { cellWidth: 24, halign: 'right' }, 1: { cellWidth: 165, fontStyle: 'bold' }, 2: { cellWidth: 84 }, 3: { cellWidth: 90 }, 4: { cellWidth: 145 }, 5: { cellWidth: 120 }, 6: { cellWidth: 50, halign: 'center' }, 7: { cellWidth: 50 } } });
+      });
+
+      // ---- Pie de página en todas las hojas ----
+      const total = doc.getNumberOfPages(), ALTO = doc.internal.pageSize.getHeight();
+      for (let i = 1; i <= total; i++) {
+        doc.setPage(i); doc.setFontSize(8.5); doc.setTextColor(110); doc.setFont('helvetica', 'normal');
+        doc.text('Elaborado por Antonio Hernández · Información personal: uso interno del CAD, no compartir.', 30, ALTO - 18);
+        doc.text(`Página ${i} de ${total}`, ANCHO - 30, ALTO - 18, { align: 'right' });
+      }
+      doc.save(`inscritos-CAD-${hoyRD()}.pdf`);
+    } catch (err) {
+      console.error(err);
+      alert('No se pudo crear el PDF. Revisa el internet e intenta de nuevo.');
+    }
+    btn.disabled = false; btn.textContent = '📄 Descargar PDF';
   });
 
   // ===================== ACTIVIDADES =====================
