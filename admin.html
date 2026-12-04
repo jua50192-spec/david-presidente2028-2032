@@ -56,6 +56,16 @@
   .btn.rojo:hover { background: #f9d4d4; }
   .btn.verde { background: var(--verde); }
   .btn.chico { padding: 6px 12px; font-size: .85rem; }
+  .acciones-fila { display: flex; gap: 6px; }
+  #dlgEditar { margin: auto; max-height: 92vh; overflow: auto; border: none; border-radius: 18px; padding: 0; width: min(480px, 94vw); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+  #dlgEditar::backdrop { background: rgba(7,20,50,.55); }
+  #dlgEditar form { padding: 22px 24px; display: grid; gap: 10px; }
+  #dlgEditar h3 { margin: 0 0 4px; color: var(--azul); }
+  #dlgEditar label { font-weight: 700; font-size: .9rem; display: grid; gap: 4px; }
+  #dlgEditar input, #dlgEditar select { padding: 10px; border: 2px solid #cfd8e8; border-radius: 10px; font-size: 1rem; font-family: inherit; }
+  #dlgEditar .nota { font-size: .85rem; color: #555; background: #fff8e1; border-radius: 10px; padding: 8px 10px; }
+  #dlgEditar .ed-error { color: #c0392b; font-weight: 700; font-size: .9rem; min-height: 1.2em; }
+  #dlgEditar .botones { display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px; }
   .ancho { width: 100%; margin-top: 18px; }
   .error { background: #fdecec; color: var(--rojo); border-radius: 10px; padding: 10px 12px; margin-top: 14px; font-size: .9rem; font-weight: 600; }
   .ok { background: #e6f4ea; color: var(--verde); border-radius: 10px; padding: 10px 12px; margin-top: 10px; font-size: .9rem; font-weight: 600; }
@@ -140,6 +150,24 @@
 </style>
 </head>
 <body>
+<dialog id="dlgEditar">
+  <form id="formEditar" method="dialog" novalidate>
+    <h3>✏️ Corregir datos</h3>
+    <div class="nota">Corrija solo cuando la persona le confirme el dato correcto.</div>
+    <label>Nombre completo<input id="edNombre" maxlength="120" autocomplete="off"></label>
+    <label>Cédula<input id="edCedula" inputmode="numeric" placeholder="000-0000000-0" maxlength="13" autocomplete="off"></label>
+    <label>¿Tiene la cédula nueva?
+      <select id="edCedNueva"><option value="">Sin dato</option><option value="si">Sí</option><option value="no">No</option></select></label>
+    <label>Teléfono / WhatsApp<input id="edTelefono" inputmode="tel" autocomplete="off"></label>
+    <label>Sector o barrio<input id="edSector" maxlength="120" autocomplete="off"></label>
+    <label id="lblEdProv">Provincia donde vota<select id="edProvincia"></select></label>
+    <div class="ed-error" id="edError"></div>
+    <div class="botones">
+      <button type="button" class="btn claro" id="edCancelar">Cancelar</button>
+      <button type="submit" class="btn" id="edGuardar">💾 Guardar</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- ===================== ENTRAR ===================== -->
 <section id="pantallaEntrar">
@@ -697,7 +725,7 @@
           <td>${p.recinto ? `<span title="${esc(p.recinto)}">${esc(nombreRecinto(p.recinto))}</span>${p.colegio ? `<br><small>Colegio ${esc(p.colegio)}</small>` : ''}` : '–'}</td>
           <td>${p.en_padron === true ? (p.a_confirmar ? '<span class="pad conf" title="En el padrón dice A CONFIRMAR: debe verificarse en el PRM">A CONFIRMAR</span>' : `<span class="pad si" title="Así dice su tarjeta en el padrón">${esc(p.estado_padron || 'En el padrón')}</span>`) : p.en_padron === false ? '<span class="pad no" title="No aparece en el padrón cargado (no iniciado proceso cédula nueva)">No está</span>' : '–'}${p.a_confirmar && !SOLO_LECTURA ? `<br><a class="wa-conf" target="_blank" rel="noopener" href="https://wa.me/${telWhatsApp(p.telefono)}?text=${encodeURIComponent(`Hola ${p.nombre.split(' ')[0]}, gracias por sumarte al equipo de David Collado. Usted no está verificado en el PRM. Para poder votar por David en las primarias, realice su verificación desde aquí: https://verificate.prm.do/`)}">📲 Avisar</a>` : ''}</td>
           <td>${SOLO_LECTURA ? esc(p.estado[0].toUpperCase() + p.estado.slice(1)) : `<select class="cambiarEstado">${['nuevo', 'revisar', 'contactado', 'descartado'].map((e) => `<option value="${e}" ${e === p.estado ? 'selected' : ''}>${e[0].toUpperCase() + e.slice(1)}</option>`).join('')}</select>`}</td>
-          <td class="solo-admin"><button class="btn rojo chico borrar" type="button" title="Borrar">✕</button></td>
+          <td class="solo-admin"><div class="acciones-fila"><button class="btn claro chico editar" type="button" title="Corregir datos">✏️</button><button class="btn rojo chico borrar" type="button" title="Borrar">✕</button></div></td>
         </tr>`).join('');
     }
     $('contador').textContent = `Mostrando ${Math.min(lista.length, 500)} de ${lista.length}` + (lista.length > 500 ? (SOLO_LECTURA ? ' (usa la búsqueda para encontrar a alguien)' : ' (usa la búsqueda o descarga el Excel para ver todos)') : '');
@@ -766,6 +794,75 @@
     if (!p || !confirm(`¿Borrar la inscripción de ${p.nombre} (${p.cedula})?\n\nEsto no se puede deshacer.`)) return;
     const { error } = await sb.from('cad_inscripciones').delete().eq('id', id);
     if (error) { alert(mensajeError(error)); return; }
+    cargarInscritos();
+  });
+
+  // ===== Corregir datos de un inscrito (solo administrador) =====
+  const PROVINCIAS = ['Distrito Nacional', 'Azua', 'Baoruco', 'Barahona', 'Dajabón', 'Duarte', 'El Seibo', 'Elías Piña',
+    'Espaillat', 'Hato Mayor', 'Hermanas Mirabal', 'Independencia', 'La Altagracia', 'La Romana', 'La Vega',
+    'María Trinidad Sánchez', 'Monseñor Nouel', 'Monte Cristi', 'Monte Plata', 'Pedernales', 'Peravia', 'Puerto Plata',
+    'Samaná', 'San Cristóbal', 'San José de Ocoa', 'San Juan', 'San Pedro de Macorís', 'Sánchez Ramírez', 'Santiago',
+    'Santiago Rodríguez', 'Santo Domingo Este', 'Santo Domingo Norte', 'Santo Domingo Oeste', 'Santo Domingo (otros municipios)', 'Valverde'];
+  $('edProvincia').innerHTML = '<option value="">Sin dato</option>' + PROVINCIAS.map((x) => `<option>${esc(x)}</option>`).join('');
+  let editandoId = null;
+
+  $('filas').addEventListener('click', (e) => {
+    const b = e.target.closest('.editar');
+    if (!b || SOLO_LECTURA) return;
+    const p = INSCRITOS.find((x) => x.id === +b.closest('tr').dataset.id);
+    if (!p) return;
+    editandoId = p.id;
+    $('edNombre').value = p.nombre || '';
+    $('edCedula').value = p.cedula || '';
+    $('edCedNueva').value = p.cedula_nueva === true ? 'si' : p.cedula_nueva === false ? 'no' : '';
+    $('edTelefono').value = p.telefono || '';
+    $('edSector').value = p.sector || '';
+    const rd = (p.pais || 'República Dominicana') === 'República Dominicana';
+    $('lblEdProv').style.display = rd ? '' : 'none';
+    $('edProvincia').value = p.municipio_vota || '';
+    $('edError').textContent = '';
+    $('dlgEditar').showModal();
+  });
+  $('edCancelar').addEventListener('click', () => $('dlgEditar').close());
+
+  $('formEditar').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const p = INSCRITOS.find((x) => x.id === editandoId);
+    if (!p) return;
+    const mal = (m) => { $('edError').textContent = m; };
+    const rd = (p.pais || 'República Dominicana') === 'República Dominicana';
+    const nombre = $('edNombre').value.replace(/\s+/g, ' ').trim();
+    const ced = $('edCedula').value.replace(/\D/g, '');
+    let tel = $('edTelefono').value.replace(/\D/g, '');
+    const sector = $('edSector').value.replace(/\s+/g, ' ').trim();
+    if (nombre.length < 5 || !/\S+\s+\S+/.test(nombre)) return mal('Escriba nombre y apellido.');
+    if (ced.length !== 11) return mal('La cédula debe tener 11 números.');
+    let telFinal;
+    if (rd) {
+      if (tel.length === 11 && tel[0] === '1') tel = tel.slice(1);
+      if (tel.length !== 10 || !['809', '829', '849'].includes(tel.slice(0, 3))) return mal('El teléfono debe tener 10 números y empezar con 809, 829 u 849.');
+      telFinal = `${tel.slice(0, 3)}-${tel.slice(3, 6)}-${tel.slice(6)}`;
+    } else {
+      if (tel.length < 8 || tel.length > 15) return mal('El teléfono debe tener entre 8 y 15 números.');
+      telFinal = '+' + tel;
+    }
+    if (sector.length < 2) return mal('Escriba el sector o barrio.');
+    const cedFinal = `${ced.slice(0, 3)}-${ced.slice(3, 10)}-${ced.slice(10)}`;
+    const cambios = {
+      nombre, cedula: cedFinal, telefono: telFinal, sector,
+      cedula_nueva: $('edCedNueva').value === 'si' ? true : $('edCedNueva').value === 'no' ? false : null,
+    };
+    if (rd) cambios.municipio_vota = $('edProvincia').value || null;
+    const cambioCedula = cedFinal !== p.cedula;
+    if (cambioCedula) Object.assign(cambios, { cedula_valida: true, circ: null, recinto: null, colegio: null, en_padron: null, a_confirmar: null, estado_padron: null });
+    $('edGuardar').disabled = true; $('edGuardar').textContent = 'Guardando…';
+    const { error } = await sb.from('cad_inscripciones').update(cambios).eq('id', p.id);
+    $('edGuardar').disabled = false; $('edGuardar').textContent = '💾 Guardar';
+    if (error) {
+      return mal(error.code === '23505' ? 'Esa cédula ya está inscrita por otra persona. Búsquela en la lista.' : mensajeError(error));
+    }
+    $('dlgEditar').close();
+    if (cambioCedula) alert('Datos guardados.\n\nComo cambió la cédula, pulse "🔎 Revisar inscritos en el padrón" para ubicar a esta persona en su circunscripción, recinto y colegio.');
     cargarInscritos();
   });
 
@@ -1239,5 +1336,6 @@
   entrar();
 })();
 </script>
+
 </body>
 </html>
